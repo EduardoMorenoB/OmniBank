@@ -1,32 +1,21 @@
-WITH RECURSIVE walk AS (
-    SELECT unit_id, parent_unit_id, 0 AS depth
-    FROM core.review_units
-    WHERE unit_id = 1
-    UNION ALL
-    SELECT u.unit_id, u.parent_unit_id, w.depth + 1
-    FROM core.review_units u
-    JOIN walk w ON u.parent_unit_id = w.unit_id
-)
-CYCLE unit_id SET is_cycle USING path
-SELECT
-    COUNT(*) AS visited_rows,
-    MAX(depth) AS max_depth,
-    COUNT(*) FILTER (WHERE is_cycle) AS cycle_rows
-FROM walk;
-
-WITH RECURSIVE edges (parent_id, child_id) AS (
-    VALUES (1, 2), (2, 3), (3, 1), (1, 4)
-),
-walk (id, depth) AS (
-    SELECT 1, 0
-    UNION ALL
-    SELECT e.child_id, w.depth + 1
-    FROM edges e
-    JOIN walk w ON e.parent_id = w.id
-)
-CYCLE id SET is_cycle USING path
-SELECT
-    COUNT(*) AS visited_rows,
-    MAX(depth) AS max_depth,
-    COUNT(*) FILTER (WHERE is_cycle) AS cycle_rows
-FROM walk;
+WITH RECURSIVE visited_routes AS (
+SELECT a.account_id AS start_id,
+       ARRAY[a.account_number] AS path,
+       0 AS depth,
+       1 AS visited_count
+FROM core.accounts a
+WHERE a.account_number='ACCT-1002'
+UNION ALL
+SELECT p.start_id,
+       p.path || nxt.account_number,
+       p.depth+1,
+       p.visited_count+1
+FROM visited_routes p
+JOIN core.account_links l
+  ON l.from_account_id=p.path[array_length(p.path,1)]
+JOIN core.accounts nxt
+  ON nxt.account_id=l.to_account_id
+WHERE p.depth+1 < 6
+) CYCLE start_id IS CYCLE MARK 'is_cycle' SET 'is_cycle' USING path
+SELECT path,depth,visited_count FROM visited_routes WHERE path='ACCT-1001';
+SELECT COUNT(*) AS found_cycles FROM cyclic_routes WHERE is_cycle;
