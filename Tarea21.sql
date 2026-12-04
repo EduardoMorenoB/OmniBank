@@ -1,27 +1,18 @@
-SELECT indexname
-FROM pg_indexes
-WHERE schemaname = 'analytics'
-  AND tablename = 'mv_monthly_account_volume'
-  AND indexname = 'uq_mv_monthly_account_volume';
-
-REFRESH MATERIALIZED VIEW CONCURRENTLY analytics.mv_monthly_account_volume;
-
-SELECT
-    month,
-    COUNT(*) AS account_month_groups,
-    SUM(tx_count) AS transaction_count,
-    SUM(gross_volume) AS gross_volume
-FROM analytics.mv_monthly_account_volume
-GROUP BY month
-ORDER BY month;
-
-SELECT
-    date_trunc('month', tx_timestamp)::date AS month,
-    COUNT(*) AS transaction_count,
-    SUM(amount) AS gross_volume
-FROM core.transactions
-GROUP BY 1
-ORDER BY 1;
-
-SELECT COUNT(*) AS account_count
-FROM analytics.vw_customer_activity;
+CREATE MATERIALIZED VIEW IF NOT EXISTS analytics.mv_account_monthly AS
+SELECT a.account_id,a.account_number,c.email,
+       CASE WHEN tx_timestamp < DATE '2025-09-01' THEN 'before_sep' ELSE 'sep' END AS bucket,
+       COUNT(t.transaction_id) AS tx_count,
+       COALESCE(SUM(amount),0) AS gross_volume,
+       COALESCE(SUM(core.fn_signed_amount(t.tx_type,t.amount)),0) AS net_recorded_flow
+FROM core.accounts a
+JOIN core.customers c USING (customer_id)
+LEFT JOIN core.transactions t USING (account_id)
+WHERE tx_timestamp<DATE '2025-09-01' OR tx_timestamp IS NULL
+GROUP BY a.account_id,a.account_number,c.email,bucket
+WITH DATA;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_mv_account_monthly
+ON analytics.mv_account_monthly(account_id,bucket);
+SELECT account_number,email,bucket,tx_count,gross_volume,net_recorded_flow
+FROM analytics.mv_account_monthly
+WHERE email IN ('john@example.com','humberto@example.com')
+ORDER BY email,bucket;
