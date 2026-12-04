@@ -1,30 +1,35 @@
-CREATE MATERIALIZED VIEW IF NOT EXISTS reporting.monthly_tx_volume AS
-SELECT
-    DATE_TRUNC('month', tx_timestamp) AS volume_month,
-    COUNT(*) AS tx_count,
-    SUM(amount) AS total_amount
-FROM core.transactions
-GROUP BY DATE_TRUNC('month', tx_timestamp);
-
-REFRESH MATERIALIZED VIEW reporting.monthly_tx_volume;
-
-SELECT * FROM reporting.monthly_tx_volume ORDER BY volume_month;
-
-SELECT transaction_id, amount, tx_type, tx_timestamp
-FROM core.transactions
-WHERE account_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-  AND tx_timestamp >= '2024-01-01'
-  AND tx_timestamp < '2024-02-01'
-ORDER BY tx_timestamp
-LIMIT 10;
-
-SELECT event_id, event_type, recorded_at, payload
-FROM audit.universal_cdc_ledger
-WHERE event_type = 'BALANCE_UPDATED'
-ORDER BY event_id;
-
-SELECT
-    (SELECT COUNT(*) FROM core.transactions WHERE tx_timestamp >= '2024-01-01' AND tx_timestamp < '2024-02-01') AS january_movements,
-    (SELECT COUNT(*) FROM reporting.monthly_tx_volume WHERE volume_month = '2024-01-01') AS volume_rows,
-    (SELECT SUM(total_amount) FROM reporting.monthly_tx_volume WHERE volume_month = '2024-01-01') AS volume_total,
-    (SELECT COUNT(*) FROM audit.universal_cdc_ledger WHERE event_type = 'BALANCE_UPDATED') AS ledger_balance_events;
+CREATE MATERIALIZED VIEW IF NOT EXISTS analytics.mv_customer_flow AS
+WITH account_counts AS (
+ SELECT customer_id,COUNT(DISTINCT account_id) AS account_count FROM core.accounts GROUP BY customer_id
+), customer_flow AS (
+ SELECT a.customer_id,COALESCE(SUM(t.amount),0) AS gross_volume,
+        COALESCE(SUM(core.fn_signed_amount(t.tx_type,t.amount)),0) AS net_recorded_flow
+ FROM core.accounts a LEFT JOIN core.transactions t USING (account_id)
+ WHERE t.tx_timestamp IS NULL
+    OR (t.tx_timestamp >= TIMESTAMPTZ '2025-09-01 00:00:00Z'
+   AND t.tx_timestamp < TIMESTAMPTZ '2025-10-01 00:00:00Z')
+ GROUP BY a.customer_id
+)
+SELECT c.customer_id,c.email,COALESCE(ac.account_count,0) AS account_count,
+       COALESCE(cf.gross_volume,0) AS gross_volume,
+       COALESCE(cf.net_recorded_flow,0) AS net_recorded_flow
+FROM core.customers c LEFT JOIN account_counts ac USING (customer_id)
+LEFT JOIN customer_flow cf USING (customer_id)
+WITH DATA;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_mv_customer_flow
+ON analytics.mv_customer_flow(customer_id);
+SELECT customer_id,email,account_count,gross_volume,net_recorded_flow
+FROM analytics.mv_customer_flow ORDER BY email;
+SELECT c.first_name,c.email,COALESCE(ac.account_count,0) AS account_count,
+       COALESCE(s.net_recorded_flow,0) AS net_recorded_flow,
+       COALESCE(s.event_count,0) AS event_count
+FROM core.customers c LEFT JOIN account_counts ac USING (customer_id)
+LEFT JOIN core.accounts a ON a.customer_id=c.customer_id
+LEFT JOIN LATERAL (SELECT COALESCE(SUM(core.fn_signed_amount(tx_type,amount)),0) AS net_recorded_flow,
+                          COUNT(*) AS event_count
+                   FROM core.transactions
+                   WHERE account_id=a.account_id
+                     AND tx_timestamp >= TIMESTAMPTZ '2025-09-01 00:00:00Z'
+                     AND tx_timestamp < TIMESTAMPTZ '2025-10-01 00:00:00Z') s ON true
+WHERE c.first_name IN ('John','Humberto')
+ORDER BY c.email;
