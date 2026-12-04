@@ -1,23 +1,10 @@
-CREATE ROLE app_reader LOGIN PASSWORD 'reader123';
-CREATE ROLE app_writer LOGIN PASSWORD 'writer123';
-CREATE ROLE analista LOGIN PASSWORD 'analista123';
-
-GRANT SELECT ON core.accounts TO app_reader;
-GRANT SELECT ON core.accounts TO analista;
-GRANT SELECT, INSERT ON core.transactions TO app_writer;
-REVOKE ALL ON core.accounts FROM PUBLIC;
-
+CREATE ROLE omnibank_customer LOGIN PASSWORD 'change_me';
+GRANT USAGE ON SCHEMA core TO omnibank_customer;
+GRANT SELECT ON core.accounts TO omnibank_customer;
 ALTER TABLE core.accounts ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY analista_active_accounts
-ON core.accounts
-FOR SELECT TO analista
-USING (status = 'active');
-
-CREATE POLICY reader_all_accounts
-ON core.accounts
-FOR SELECT TO app_reader
-USING (true);
-
-SELECT COUNT(*) AS total_accounts FROM core.accounts;
-SELECT COUNT(*) AS active_accounts FROM core.accounts WHERE status = 'active';
+CREATE POLICY customer_owns_accounts ON core.accounts
+USING (customer_id=NULLIF(current_setting('omnibank.customer_id',true),'')::uuid);
+SET LOCAL omnibank.customer_id='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+SELECT account_number,customer_id FROM core.accounts ORDER BY account_number;
+RESET omnibank.customer_id;
+SELECT COUNT(*) AS without_context FROM core.accounts;
